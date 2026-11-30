@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/containernetworking/cni/pkg/skel"
 	"github.com/containernetworking/cni/pkg/types"
@@ -22,6 +23,14 @@ import (
 var buildVersion = "dev"
 
 func main() {
+	// The runtime runs the plugin without arguments.
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		if err := cmdRestore(60 * time.Second); err != nil {
+			fmt.Fprintf(os.Stderr, "vxlan: cannot restore every lease:\n%v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	skel.PluginMainFuncs(skel.CNIFuncs{
 		Add:    cmdAdd,
 		Del:    cmdDel,
@@ -107,6 +116,13 @@ func cmdAdd(args *skel.CmdArgs) (retErr error) {
 		}
 	}
 
+	if n.IPAM.Type == "dhcp" {
+		// Without the record the pod works, but its lease is lost when the dhcp daemon restarts.
+		if err := saveLease(args, result.IPs); err != nil {
+			fmt.Fprintf(os.Stderr, "vxlan: cannot record the lease: %v\n", err)
+		}
+	}
+
 	return types.PrintResult(result, n.CNIVersion)
 }
 
@@ -163,6 +179,15 @@ func cmdDel(args *skel.CmdArgs) error {
 	// Release the address while the pod interface still exists: the dhcp daemon sends
 	// DHCPRELEASE from it. If that fails, clean up the rest anyway and report the error at the end.
 	var errs []error
+	file := leaseFile(args.ContainerID, args.IfName)
+	if f, err := lockLease(file); err != nil {
+		fmt.Fprintf(os.Stderr, "vxlan: cannot lock the lease record: %v\n", err)
+	} else if f != nil {
+		defer f.Close() // held until the interface is gone, so that restore cannot take the lease again
+		if err := os.Remove(file); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if n.IPAM.Type != "" {
 		if err := ipam.ExecDel(n.IPAM.Type, args.StdinData); err != nil {
 			errs = append(errs, fmt.Errorf("failed to release the address: %w", err))

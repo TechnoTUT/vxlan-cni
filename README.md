@@ -35,6 +35,8 @@ On ADD the plugin:
 
 On DEL it releases the address, removes the pod interface, and deletes `vxbr<ID>` and `vxlan<ID>` when no pod on the node uses them any more. VTEP changes are serialized with a lock file (`/run/vxlan-cni.lock`).
 
+With the `dhcp` IPAM plugin, ADD also records the attachment in `/run/vxlan-cni/leases`, and DEL removes the record. See [Restarting the DHCP daemon](#restarting-the-dhcp-daemon).
+
 The VTEP is the Linux kernel's VXLAN device; the plugin only manages it. The remote VTEP must bridge the VXLAN segment with the VLAN, and it must do so for every VLAN in `allowedVlans`.
 
 ## Configuration
@@ -105,8 +107,22 @@ end
 ## Installation
 
 1. Download `vxlan-linux-<arch>` from the [releases](https://github.com/TechnoTUT/vxlan-cni/releases) (checksums in `SHA256SUMS`), or build it, and install it as `vxlan` in the CNI binary directory (usually `/opt/cni/bin/vxlan`) on every node.
-2. When using `"ipam": {"type": "dhcp"}`, run the DHCP daemon on every node (`/opt/cni/bin/dhcp daemon`, e.g. as a systemd unit).
+2. When using `"ipam": {"type": "dhcp"}`, run the DHCP daemon on every node (`/opt/cni/bin/dhcp daemon`, e.g. as a systemd unit). Run `vxlan restore` after it starts:
+
+   ```ini
+   [Service]
+   ExecStart=/opt/cni/bin/dhcp daemon
+   ExecStartPost=-/opt/cni/bin/vxlan restore
+   ```
 3. Allow UDP 4789 between the nodes and the remote VTEP.
+
+## Restarting the DHCP daemon
+
+The upstream DHCP daemon keeps leases only in memory. After a restart it does not know the running pods and stops renewing their leases. The pods keep their addresses, but the DHCP server frees them when the leases expire and can give them to another host.
+
+`vxlan restore` runs the IPAM plugin again for every recorded attachment, so that the daemon takes the lease and renews it. It retries for up to 60 seconds, skips pods that are gone, and does nothing when the daemon still has a lease. The pod's address is normally kept, because the MAC address is the same. If the DHCP server gives another address, the daemon drops the new lease (it stays on the server until it expires), the command reports the pod and exits with status 1, and the pod must be recreated.
+
+Pods created by a version before this feature have no record. Recreate them after restarting the daemon.
 
 ## Notes
 
