@@ -33,7 +33,7 @@ On ADD the plugin:
 2. Creates `vxlan<ID>` (VNI = VLAN ID + `vniOffset`, default remote = `remote`) and the bridge `vxbr<ID>` if they do not exist yet, and adds an FDB entry for each of `peers`.
 3. Creates a veth pair, attaches the host end to `vxbr<ID>`, and runs the IPAM plugin for the pod end.
 
-On DEL it removes the pod interface, releases the address, and deletes `vxbr<ID>` and `vxlan<ID>` when no pod on the node uses them any more. VTEP changes are serialized with a lock file (`/run/vxlan-cni.lock`).
+On DEL it releases the address, removes the pod interface, and deletes `vxbr<ID>` and `vxlan<ID>` when no pod on the node uses them any more. VTEP changes are serialized with a lock file (`/run/vxlan-cni.lock`).
 
 The VTEP is the Linux kernel's VXLAN device; the plugin only manages it. The remote VTEP must bridge the VXLAN segment with the VLAN, and it must do so for every VLAN in `allowedVlans`.
 
