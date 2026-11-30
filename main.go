@@ -160,6 +160,15 @@ func cmdDel(args *skel.CmdArgs) error {
 		return err
 	}
 
+	// Release the address while the pod interface still exists: the dhcp daemon sends
+	// DHCPRELEASE from it. If that fails, clean up the rest anyway and report the error at the end.
+	var errs []error
+	if n.IPAM.Type != "" {
+		if err := ipam.ExecDel(n.IPAM.Type, args.StdinData); err != nil {
+			errs = append(errs, fmt.Errorf("failed to release the address: %w", err))
+		}
+	}
+
 	if args.Netns != "" {
 		err := ns.WithNetNSPath(args.Netns, func(ns.NetNS) error {
 			if err := ip.DelLinkByName(args.IfName); err != nil && !errors.Is(err, ip.ErrLinkNotFound) {
@@ -169,23 +178,17 @@ func cmdDel(args *skel.CmdArgs) error {
 		})
 		var notExist ns.NSPathNotExistErr
 		if err != nil && !errors.As(err, &notExist) {
-			return err
-		}
-	}
-
-	if n.IPAM.Type != "" {
-		if err := ipam.ExecDel(n.IPAM.Type, args.StdinData); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
 
 	// Without a valid VLAN there is nothing more to clean up; DEL must not fail for it.
-	vlan, err := n.resolveVLAN(args.Args)
-	if err != nil {
+	if vlan, err := n.resolveVLAN(args.Args); err != nil {
 		fmt.Fprintf(os.Stderr, "vxlan: skipping VTEP cleanup: %v\n", err)
-		return nil
+	} else if err := withLock(func() error { return removeVTEPIfUnused(vlan) }); err != nil {
+		errs = append(errs, err)
 	}
-	return withLock(func() error { return removeVTEPIfUnused(vlan) })
+	return errors.Join(errs...)
 }
 
 func cmdCheck(args *skel.CmdArgs) error {
