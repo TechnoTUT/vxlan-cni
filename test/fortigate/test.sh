@@ -96,6 +96,7 @@ fi
 for p in pod1 pod2; do
 	if out=$(cni DEL "$p" 0 2>&1); then pass "DEL $p"; else fail "DEL $p: $out"; fi
 done
+if grep -q "failed to release" "$STATE"/dhcp-*.log; then fail "DHCP release failed"; else pass "DHCP leases released"; fi
 for n in "${NODES[@]}"; do
 	if ip -n "$n" link show "vxbr$VLAN" >/dev/null 2>&1; then fail "$n still has vxbr$VLAN"; else pass "$n removed the VTEP"; fi
 done
